@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="el"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Βάρδιες και πληρωμή</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<meta name="theme-color" content="#173f5f">
+<style>
+:root{color-scheme:light dark;--bg:#f3f6f8;--card:#fff;--ink:#14222e;--line:#c9d4dc;--top:#173f5f;--work:#bfe0ff;--rest:#e3e7ea;--leave:#bdebd2;--hol:#ffd36b}
+@media(prefers-color-scheme:dark){:root{--bg:#101920;--card:#1a2731;--ink:#eaf1f6;--line:#3a4b58;--work:#1f5078;--rest:#2b3740;--leave:#1f5c40;--hol:#7a5a0c}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif;padding-bottom:80px}
+header{background:var(--top);color:#fff;padding:12px;display:flex;align-items:center;justify-content:space-between}
+h1{font-size:1.3rem;margin:0;text-align:center}h2{font-size:1.1rem;margin:18px 0 6px}
+main{max-width:520px;margin:auto;padding:10px}
+button,input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;min-height:46px}
+header button{background:none;color:#fff;border:0;font-size:1.8rem;width:52px}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.grid button{padding:3px 0;min-height:62px;font-size:.75rem;display:flex;flex-direction:column;align-items:center}
+.grid b{font-size:1.05rem}.work{background:var(--work)}.rest{background:var(--rest)}.leave{background:var(--leave)}.hol{box-shadow:inset 0 -9px var(--hol)}.today{border:3px solid var(--ink)}
+table{width:100%;border-collapse:collapse;background:var(--card)}td{padding:9px;border-bottom:1px solid var(--line)}td+td{text-align:right;white-space:nowrap}tr.big td{font-weight:700;font-size:1.15rem}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line)}
+nav button{flex:1;border:0;border-radius:0;min-height:60px}nav .on{background:var(--top);color:#fff}
+label{display:block;margin:10px 0}label input,label select{display:block;width:100%}label.check input{display:inline;width:auto;min-height:0;margin-right:8px}
+.wide{width:100%;margin-top:10px}.main{background:var(--top);color:#fff}
+dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:14px;width:min(94vw,420px)}
+</style></head><body>
+<header><button id="prev" aria-label="Προηγούμενος μήνας">‹</button><h1 id="title"></h1><button id="next" aria-label="Επόμενος μήνας">›</button></header>
+<main id="view"></main>
+<nav><button data-tab="cal">Ημερολόγιο</button><button data-tab="pay">Πληρωμή</button><button data-tab="set">Ρυθμίσεις</button></nav>
+<dialog id="dlg"></dialog>
+<script>
+const KEY='vardies-v1';
+const DEF={wage:0,wage2:0,from:'',emp:13.37,boss:21.79,extra:12,wd:['14:00','19:00'],sa:['13:00','18:00'],days:{},paid:{}};
+let S;try{S={...DEF,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch(e){S={...DEF}}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('Δεν έγινε αποθήκευση. Ανοίξτε τη σελίδα σε κανονικό (όχι ανώνυμο) παράθυρο.')}};
+const $=id=>document.getElementById(id);
+const MONTHS='Ιανουάριος Φεβρουάριος Μάρτιος Απρίλιος Μάιος Ιούνιος Ιούλιος Αύγουστος Σεπτέμβριος Οκτώβριος Νοέμβριος Δεκέμβριος'.split(' ');
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const eur=n=>n.toLocaleString('el-GR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+const num=v=>Math.max(0,parseFloat(String(v).replace(',','.'))||0);
+const r2=n=>Math.round((n+1e-9)*100)/100;
+
+function easterMonday(y){const a=y%4,b=y%7,c=y%19,d=(19*c+15)%30,e=(2*a+4*b-d+34)%7;
+  const m=Math.floor((d+e+114)/31),day=(d+e+114)%31+1;return iso(new Date(y,m-1,day+14))}
+function isHoliday(k){const o=S.days[k];if(o&&o.hol!==undefined)return o.hol;
+  return ['01-01','01-06','03-25','05-01','08-15','10-28','12-25','12-26'].includes(k.slice(5))||k===easterMonday(+k.slice(0,4))}
+const span=([a,b])=>{const m=t=>{const[h,i]=t.split(':').map(Number);return h*60+i};return Math.max(0,m(b)-m(a))/60||0};
+const sched=d=>d.getDay()===0?0:span(d.getDay()===6?S.sa:S.wd);
+const wageOn=k=>S.wage2&&S.from&&k>=S.from?S.wage2:S.wage;
+
+function day(d){
+  const k=iso(d),o=S.days[k]||{},plan=sched(d),hol=isHoliday(k),sun=d.getDay()===0;
+  const st=o.st||(hol?'off':plan?'work':'rest');
+  const hours=st==='work'?(o.h??(plan||5)):0, x=o.x||0, w=wageOn(k);
+  let base=0,prem=0;
+  if(st==='work'){base=hours*w;if(hol||sun)prem=hours*w*.75}
+  else if(st==='leave'||(st==='off'&&hol))base=plan*w;
+  const extra=x*w*(1+(hol||sun?.75:S.extra/100));
+  return{k,st,hol,hours,x,plan,gross:base+prem+extra,prem,extraPay:extra}
+}
+function money(gross){const g=r2(gross),e=r2(g*S.emp/100),b=r2(g*S.boss/100);
+  return{g,e,b,net:r2(g-e),efka:r2(e+b),cost:r2(g+b)}}
+const rows=m=>[['Μικτά',m.g],['Κράτηση εργαζομένης',m.e],['Καθαρά στην εργαζόμενη',m.net,1],['Εισφορά εργοδότη',m.b],['Σύνολο στον e-ΕΦΚΑ',m.efka,1],['Συνολικό κόστος για εσάς',m.cost,1]]
+  .map(([n,v,big])=>`<tr class="${big?'big':''}"><td>${n}</td><td>${eur(v)}</td></tr>`).join('');
+
+let cur=new Date(new Date().getFullYear(),new Date().getMonth(),1),tab='cal';
+const monthDays=()=>{const y=cur.getFullYear(),m=cur.getMonth();return Array.from({length:new Date(y,m+1,0).getDate()},(_,i)=>day(new Date(y,m,i+1)))};
+
+function paidBlock(id,title,gross){
+  const p=S.paid[id],m=p?p.m:money(gross);
+  return `<h2>${title}</h2><table>${rows(m)}</table><button class="wide ${p?'':'main'}" data-paid="${id}" data-gross="${gross}">${p?'✓ Πληρώθηκε στις '+p.on+' (αναίρεση)':'Σημείωση ως πληρωμένο'}</button>`}
+
+function render(){
+  $('title').textContent=MONTHS[cur.getMonth()]+' '+cur.getFullYear();
+  document.querySelectorAll('nav button').forEach(b=>b.className=b.dataset.tab===tab?'on':'');
+  const list=monthDays(),today=iso(new Date()),V=$('view');
+  const need=S.wage?'':'<p><b>Πρώτα γράψτε το μικτό ωρομίσθιο στις Ρυθμίσεις.</b></p>';
+  if(tab==='cal'){
+    const names={work:'',off:'Αργία',rest:'Ρεπό',leave:'Άδεια'},off=(cur.getDay()+6)%7;
+    V.innerHTML=need+'<div class="grid">'+['Δε','Τρ','Τε','Πε','Πα','Σα','Κυ'].map(x=>`<b>${x}</b>`).join('')+'<span></span>'.repeat(off)+
+    list.map((d,i)=>`<button data-day="${d.k}" class="${d.st==='off'?'rest':d.st} ${d.hol?'hol':''} ${d.k===today?'today':''}"><b>${i+1}</b>${names[d.st]||d.hours+' ώρ.'}${d.x?'<span>+'+d.x+'</span>':''}</button>`).join('')+
+    '</div><p>Πατήστε μια ημέρα για αλλαγή. Η κίτρινη γραμμή δείχνει αργία.</p>';
+  }else if(tab==='pay'){
+    const id=iso(cur).slice(0,7),sum=(a,f)=>a.reduce((s,d)=>s+d[f],0);
+    const gross=sum(list,'gross'),past=list.filter(d=>d.k<=today);
+    let h=need+`<table><tr><td>Ώρες δουλειάς στον μήνα</td><td>${sum(list,'hours')+sum(list,'x')}</td></tr><tr><td>Προσαύξηση αργίας ή Κυριακής (μικτά)</td><td>${eur(sum(list,'prem'))}</td></tr><tr><td>Καθαρά έως σήμερα</td><td>${eur(money(sum(past,'gross')).net)}</td></tr></table>`+
+      paidBlock(id,'Ολόκληρος ο μήνας',gross);
+    const w=wageOn(id+'-10'),dayPay=(span(S.wd)*5+span(S.sa))/6*w,m=cur.getMonth(),k=25/24;
+    const bonus={11:['Δώρο Χριστουγέννων',25*dayPay*k],3:['Δώρο Πάσχα',15*dayPay*k],6:['Επίδομα αδείας',13*dayPay]}[m];
+    h+=bonus?paidBlock(id+'-bonus',bonus[0]+' (εκτίμηση)',bonus[1])+'<p>Υπολογισμός για ολόκληρη την περίοδο εργασίας. Επιβεβαιώστε το με τον λογιστή.</p>'
+      :'<p>Τα δώρα εμφανίζονται τον Δεκέμβριο και τον Απρίλιο, το επίδομα αδείας τον Ιούλιο.</p>';
+    V.innerHTML=h;
+  }else{
+    const f=(id,label,v,type='text')=>`<label>${label}<input id="${id}" type="${type}" ${type==='text'?'inputmode="decimal"':''} value="${v||''}"></label>`;
+    V.innerHTML=f('wage','Μικτό ωρομίσθιο (€)',S.wage)+f('wage2','Νέο μικτό ωρομίσθιο, π.χ. τριετία (€)',S.wage2)+f('from','Το νέο ισχύει από',S.from,'date')+
+    f('emp','Κράτηση εργαζομένης %',S.emp)+f('boss','Εισφορά εργοδότη %',S.boss)+f('extra','Προσαύξηση έξτρα ωρών %',S.extra)+
+    f('wd0','Δευτέρα–Παρασκευή από',S.wd[0],'time')+f('wd1','Δευτέρα–Παρασκευή έως',S.wd[1],'time')+f('sa0','Σάββατο από',S.sa[0],'time')+f('sa1','Σάββατο έως',S.sa[1],'time')+
+    '<button class="wide main" id="ok">Αποθήκευση ρυθμίσεων</button><h2>Αντίγραφο ασφαλείας</h2><button class="wide" id="exp">Κατέβασμα αντιγράφου</button><label>Επαναφορά από αντίγραφο<input type="file" id="imp" accept=".json"></label>';
+    $('ok').onclick=()=>{for(const i of['wage','wage2','emp','boss','extra'])S[i]=num($(i).value);S.from=$('from').value;S.wd=[$('wd0').value,$('wd1').value];S.sa=[$('sa0').value,$('sa1').value];save();tab='cal';render()};
+    $('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));a.download='vardies-antigrafo-'+today+'.json';a.click()};
+    $('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!d.days||!d.paid)throw 0;if(confirm('Να αντικατασταθούν τα τωρινά στοιχεία;')){S={...DEF,...d};save();render()}}catch(err){alert('Αυτό δεν είναι αρχείο αντιγράφου της εφαρμογής.')}};
+  }
+}
+
+function edit(k){
+  const d=day(new Date(k+'T12:00')),D=$('dlg');
+  D.innerHTML=`<h2>${k.split('-').reverse().join('/')}</h2>
+  <label>Τι έγινε<select id="st"><option value="work">Δούλεψε</option><option value="off">Δεν δούλεψε (αργία)</option><option value="rest">Ρεπό (χωρίς αμοιβή)</option><option value="leave">Άδεια με αποδοχές</option></select></label>
+  <label>Ώρες (αν δούλεψε)<input id="h" inputmode="decimal" value="${d.st==='work'?d.hours:d.plan||5}"></label>
+  <label>Έξτρα ώρες<input id="x" inputmode="decimal" value="${d.x}"></label>
+  <label class="check"><input type="checkbox" id="hol" ${d.hol?'checked':''}>Είναι αργία</label>
+  <button class="wide main" id="s">Αποθήκευση</button><button class="wide" id="def">Όπως το κανονικό πρόγραμμα</button><button class="wide" id="c">Κλείσιμο</button>`;
+  $('st').value=d.st;
+  $('s').onclick=()=>{S.days[k]={st:$('st').value,h:num($('h').value),x:num($('x').value),hol:$('hol').checked};save();D.close();render()};
+  $('def').onclick=()=>{delete S.days[k];save();D.close();render()};
+  $('c').onclick=()=>D.close();D.showModal();
+}
+
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.id==='prev'||b.id==='next'){cur.setMonth(cur.getMonth()+(b.id==='next'?1:-1));render()}
+  else if(b.dataset.tab){tab=b.dataset.tab;render()}
+  else if(b.dataset.day)edit(b.dataset.day);
+  else if(b.dataset.paid){const id=b.dataset.paid;
+    if(S.paid[id]){if(!confirm('Να αναιρεθεί η πληρωμή;'))return;delete S.paid[id]}
+    else{if(!S.wage)return alert('Γράψτε πρώτα το ωρομίσθιο.');S.paid[id]={on:new Date().toLocaleDateString('el-GR'),m:money(+b.dataset.gross)}}
+    save();render()}
+});
+if(!S.wage)tab='set';
+render();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
