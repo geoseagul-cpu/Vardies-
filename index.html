@@ -29,7 +29,7 @@ dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border
 <dialog id="dlg"></dialog>
 <script>
 const KEY='vardies-v1';
-const DEF={type:'hour',dwage:0,dwage2:0,wage:0,wage2:0,from:'',emp:13.37,boss:21.79,extra:12,wd:['14:00','19:00'],sa:['13:00','18:00'],days:{},paid:{}};
+const DEF={kids:0,age:31,type:'hour',dwage:0,dwage2:0,wage:0,wage2:0,from:'',emp:13.37,boss:21.79,extra:12,wd:['14:00','19:00'],sa:['13:00','18:00'],days:{},paid:{}};
 let S;try{S={...DEF,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch(e){S={...DEF}}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert('Δεν έγινε αποθήκευση. Ανοίξτε τη σελίδα σε κανονικό (όχι ανώνυμο) παράθυρο.')}};
 const $=id=>document.getElementById(id);
@@ -61,17 +61,28 @@ function day(d){
   const extra=x*w*(1+(hol||sun?.75:S.extra/100));
   return{k,st,hol,hours,x,plan,gross:base+prem+extra,prem,extraPay:extra}
 }
-function money(gross){const g=r2(gross),e=r2(g*S.emp/100),b=r2(g*S.boss/100);
-  return{g,e,b,net:r2(g-e),efka:r2(e+b),cost:r2(g+b)}}
-const rows=m=>[['Μικτά',m.g],['Κράτηση εργαζομένης',m.e],['Καθαρά στην εργαζόμενη',m.net,1],['Εισφορά εργοδότη',m.b],['Σύνολο στον e-ΕΦΚΑ',m.efka,1],['Συνολικό κόστος για εσάς',m.cost,1]]
+// Κλίμακα 2026: ετήσιος φόρος μισθωτού
+function yearTax(y){const k=+S.kids,a=+S.age;
+  let r1=k>=4?0:9,r2b=k>=4?0:[20,18,16,9][k];
+  if(a===25){r1=0;r2b=0}else if(a===30&&k<4)r2b=Math.min(r2b,9);
+  const r3=[26,24,22,20,18,16,14][Math.min(k,6)];
+  const tax=(Math.min(y,1e4)*r1+Math.max(0,Math.min(y,2e4)-1e4)*r2b+Math.max(0,Math.min(y,3e4)-2e4)*r3+Math.max(0,y-3e4)*34)/100;
+  let cr=k<5?[777,900,1120,1340,1580][k]:1780+(k-5)*220;
+  if(k<5)cr=Math.max(0,cr-Math.max(0,y-12000)*.02);
+  return Math.max(0,tax-cr)}
+const taxRate=g=>{const y=(g-g*S.emp/100)*14;return y>0?yearTax(y)/y:0};
+function money(gross,ref){const g=r2(gross),e=r2(g*S.emp/100),b=r2(g*S.boss/100);
+  const tax=r2((g-e)*taxRate(ref??g));
+  return{g,e,b,tax,net:r2(g-e-tax),efka:r2(e+b),cost:r2(g+b)}}
+const rows=m=>[['Μικτά',m.g],['Κράτηση e-ΕΦΚΑ εργαζομένης',m.e],['Φόρος (παρακράτηση)',m.tax||0],['Καθαρά στην εργαζόμενη',m.net,1],['Εισφορά εργοδότη',m.b],['Σύνολο στον e-ΕΦΚΑ',m.efka,1],['Συνολικό κόστος για εσάς',m.cost,1]]
   .map(([n,v,big])=>`<tr class="${big?'big':''}"><td>${n}</td><td>${eur(v)}</td></tr>`).join('');
 
 let cur=new Date(new Date().getFullYear(),new Date().getMonth(),1),tab='cal';
 const monthDays=()=>{const y=cur.getFullYear(),m=cur.getMonth();return Array.from({length:new Date(y,m+1,0).getDate()},(_,i)=>day(new Date(y,m,i+1)))};
 
-function paidBlock(id,title,gross){
-  const p=S.paid[id],m=p?p.m:money(gross);
-  return `<h2>${title}</h2><table>${rows(m)}</table><button class="wide ${p?'':'main'}" data-paid="${id}" data-gross="${gross}">${p?'✓ Πληρώθηκε στις '+p.on+' (αναίρεση)':'Σημείωση ως πληρωμένο'}</button>`}
+function paidBlock(id,title,gross,ref){
+  const p=S.paid[id],m=p?p.m:money(gross,ref);
+  return `<h2>${title}</h2><table>${rows(m)}</table><button class="wide ${p?'':'main'}" data-paid="${id}" data-gross="${gross}" data-ref="${ref??gross}">${p?'✓ Πληρώθηκε στις '+p.on+' (αναίρεση)':'Σημείωση ως πληρωμένο'}</button>`}
 
 function render(){
   $('title').textContent=MONTHS[cur.getMonth()]+' '+cur.getFullYear();
@@ -86,11 +97,11 @@ function render(){
   }else if(tab==='pay'){
     const id=iso(cur).slice(0,7),sum=(a,f)=>a.reduce((s,d)=>s+d[f],0);
     const gross=sum(list,'gross'),past=list.filter(d=>d.k<=today);
-    let h=need+`<table><tr><td>Ώρες δουλειάς στον μήνα</td><td>${sum(list,'hours')+sum(list,'x')}</td></tr><tr><td>Προσαύξηση αργίας ή Κυριακής (μικτά)</td><td>${eur(sum(list,'prem'))}</td></tr><tr><td>Καθαρά έως σήμερα</td><td>${eur(money(sum(past,'gross')).net)}</td></tr></table>`+
+    let h=need+`<table><tr><td>Ώρες δουλειάς στον μήνα</td><td>${sum(list,'hours')+sum(list,'x')}</td></tr><tr><td>Προσαύξηση αργίας ή Κυριακής (μικτά)</td><td>${eur(sum(list,'prem'))}</td></tr><tr><td>Καθαρά έως σήμερα</td><td>${eur(money(sum(past,'gross'),gross).net)}</td></tr></table>`+
       paidBlock(id,'Ολόκληρος ο μήνας',gross);
     const dayPay=amountOn(id+'-10')*(isDay()?1:stdH()),m=cur.getMonth(),k=25/24;
     const bonus={11:['Δώρο Χριστουγέννων',25*dayPay*k],3:['Δώρο Πάσχα',(isDay()?15:12.5)*dayPay*k],6:['Επίδομα αδείας',(isDay()?13:12.5)*dayPay]}[m];
-    h+=bonus?paidBlock(id+'-bonus',bonus[0]+' (εκτίμηση)',bonus[1])+'<p>Υπολογισμός για ολόκληρη την περίοδο εργασίας. Επιβεβαιώστε το με τον λογιστή.</p>'
+    h+=bonus?paidBlock(id+'-bonus',bonus[0]+' (εκτίμηση)',bonus[1],dayPay*25)+'<p>Υπολογισμός για ολόκληρη την περίοδο εργασίας. Επιβεβαιώστε το με τον λογιστή.</p>'
       :'<p>Τα δώρα εμφανίζονται τον Δεκέμβριο και τον Απρίλιο, το επίδομα αδείας τον Ιούλιο.</p>';
     V.innerHTML=h;
   }else{
@@ -98,11 +109,13 @@ function render(){
     const p=isDay()?'d':'',nm=isDay()?'ημερομίσθιο':'ωρομίσθιο';
     V.innerHTML=`<label>Τρόπος πληρωμής<select id="type"><option value="hour">Ωρομίσθιο</option><option value="day">Ημερομίσθιο</option></select></label>`+
     f(p+'wage','Μικτό '+nm+' (€)',S[p+'wage'])+f(p+'wage2','Νέο μικτό '+nm+', π.χ. τριετία (€)',S[p+'wage2'])+f('from','Το νέο ισχύει από',S.from,'date')+
+    `<label>Παιδιά της εργαζομένης (για τον φόρο)<select id="kids">${[0,1,2,3,4,5,6].map(n=>`<option>${n}</option>`).join('')}</select></label><label>Ηλικία της εργαζομένης<select id="age"><option value="31">31 και πάνω</option><option value="30">26 έως 30</option><option value="25">έως 25</option></select></label>`+
     f('emp','Κράτηση εργαζομένης %',S.emp)+f('boss','Εισφορά εργοδότη %',S.boss)+f('extra','Προσαύξηση έξτρα ωρών %',S.extra)+
     f('wd0','Δευτέρα–Παρασκευή από',S.wd[0],'time')+f('wd1','Δευτέρα–Παρασκευή έως',S.wd[1],'time')+f('sa0','Σάββατο από',S.sa[0],'time')+f('sa1','Σάββατο έως',S.sa[1],'time')+
     '<button class="wide main" id="ok">Αποθήκευση ρυθμίσεων</button><h2>Αντίγραφο ασφαλείας</h2><button class="wide" id="exp">Κατέβασμα αντιγράφου</button><label>Επαναφορά από αντίγραφο<input type="file" id="imp" accept=".json"></label>';
     $('type').value=S.type;$('type').onchange=()=>{S.type=$('type').value;save();render()};
-    $('ok').onclick=()=>{for(const i of[p+'wage',p+'wage2','emp','boss','extra'])S[i]=num($(i).value);S.from=$('from').value;S.wd=[$('wd0').value,$('wd1').value];S.sa=[$('sa0').value,$('sa1').value];save();tab='cal';render()};
+    $('kids').value=S.kids;$('age').value=S.age;
+    $('ok').onclick=()=>{S.kids=+$('kids').value;S.age=+$('age').value;for(const i of[p+'wage',p+'wage2','emp','boss','extra'])S[i]=num($(i).value);S.from=$('from').value;S.wd=[$('wd0').value,$('wd1').value];S.sa=[$('sa0').value,$('sa1').value];save();tab='cal';render()};
     $('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));a.download='vardies-antigrafo-'+today+'.json';a.click()};
     $('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!d.days||!d.paid)throw 0;if(confirm('Να αντικατασταθούν τα τωρινά στοιχεία;')){S={...DEF,...d};save();render()}}catch(err){alert('Αυτό δεν είναι αρχείο αντιγράφου της εφαρμογής.')}};
   }
@@ -128,7 +141,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   else if(b.dataset.day)edit(b.dataset.day);
   else if(b.dataset.paid){const id=b.dataset.paid;
     if(S.paid[id]){if(!confirm('Να αναιρεθεί η πληρωμή;'))return;delete S.paid[id]}
-    else{if(!base0())return alert('Γράψτε πρώτα την αμοιβή στις Ρυθμίσεις.');S.paid[id]={on:new Date().toLocaleDateString('el-GR'),m:money(+b.dataset.gross)}}
+    else{if(!base0())return alert('Γράψτε πρώτα την αμοιβή στις Ρυθμίσεις.');S.paid[id]={on:new Date().toLocaleDateString('el-GR'),m:money(+b.dataset.gross,+b.dataset.ref)}}
     save();render()}
 });
 if(!base0())tab='set';
